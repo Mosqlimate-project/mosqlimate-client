@@ -1,4 +1,4 @@
-__all__ = ["Mosqlient", "Client"]
+__all__ = ["Mosqlient", "Client", "get_client"]
 
 import re
 import uuid
@@ -6,9 +6,10 @@ import asyncio
 import json
 import os
 import time
+import threading
 from collections import defaultdict
 from itertools import chain
-from typing import Literal, List, Optional
+from typing import Any, Literal, List, Optional
 
 from aiohttp import (
     ClientSession,
@@ -54,6 +55,11 @@ class Mosqlient:
         self._token_refill_rate = 0
         self._last_request_time = time.monotonic()
         self._delay_between_requests = 0
+        self._sync_lock = threading.Lock()
+
+        self._max_retries = 8
+        self._base_backoff = 1.0
+        self._max_backoff = 60.0
 
         self.is_demo_user = False
 
@@ -112,16 +118,76 @@ class Mosqlient:
                 except (ValueError, AttributeError):
                     pass
 
+    def __throttle_sync(self):
+        if self._token_capacity <= 0:
+            return
+
+        wait_time = 0.0
+        with self._sync_lock:
+            now = time.monotonic()
+            elapsed = now - self._last_request_time
+            self._last_request_time = now
+
+            self._tokens = min(
+                self._token_capacity,
+                self._tokens + (elapsed * self._token_refill_rate),
+            )
+
+            if self._tokens >= 1:
+                self._tokens -= 1
+            else:
+                wait_time = (1 - self._tokens) / self._token_refill_rate
+                self._tokens -= 1
+
+        if wait_time > 0:
+            time.sleep(wait_time)
+
+    def __retry_after(self, res: Any, attempt: int) -> float:
+        headers = getattr(res, "headers", None) or {}
+        retry_after = headers.get("Retry-After")
+        if retry_after is not None:
+            try:
+                return max(float(retry_after), 0.0)
+            except (TypeError, ValueError):
+                pass
+        return min(self._max_backoff, self._base_backoff * (2**attempt))
+
+    def __mark_rate_limited(self):
+        if self._token_capacity > 0:
+            self._tokens = 0
+            self._last_request_time = time.monotonic()
+
+    def __request(self, method: str, url: str, **kwargs) -> requests.Response:
+        retries = self._max_retries
+        while True:
+            self.__throttle_sync()
+            res = getattr(requests, method.lower())(
+                url, timeout=self.timeout, **kwargs
+            )
+
+            if res.status_code != 429 or retries <= 0:
+                return res
+
+            attempt = self._max_retries - retries
+            retries -= 1
+            wait_time = self.__retry_after(res, attempt)
+            logger.warning(
+                f"Rate limit reached (429). Waiting {wait_time:.1f}s "
+                "before retrying..."
+            )
+            self.__mark_rate_limited()
+            time.sleep(wait_time)
+
     def get(self, params: Params) -> List[dict]:
         self.__validate_request(params)
         url = self.api_url + params.app + "/" + params.endpoint.strip("/")
 
         if not hasattr(params, "page"):
-            res = requests.get(
-                url=url,
+            res = self.__request(
+                "get",
+                url,
                 params=parse_params(**params.params()),
                 headers={"X-UID-Key": self.X_UID_KEY},
-                timeout=self.timeout,
             )
             if res.status_code == 422:
                 raise ValueError(res.text)
@@ -145,11 +211,11 @@ class Mosqlient:
             _params["per_page"] = self.per_page
 
         if "page" in _params:
-            res = requests.get(
-                url=url,
+            res = self.__request(
+                "get",
+                url,
                 params=parse_params(**_params),
                 headers={"X-UID-Key": self.X_UID_KEY},
-                timeout=self.timeout,
             )
             if res.status_code == 422:
                 raise ValueError(res.text)
@@ -171,10 +237,10 @@ class Mosqlient:
             "X-UID-Key": self.X_UID_KEY,
             "Content-Type": "application/json",
         }
-        res = requests.post(
-            url=self.api_url + params.app + "/" + params.endpoint + "/",
+        res = self.__request(
+            "post",
+            self.api_url + params.app + "/" + params.endpoint + "/",
             data=json.dumps(to_jsonable_python(params.params())),
-            timeout=self.timeout,
             headers=headers,
         )
         if res.status_code == 422:
@@ -192,8 +258,9 @@ class Mosqlient:
             "X-UID-Key": self.X_UID_KEY,
             "Content-Type": "application/json",
         }
-        res = requests.patch(
-            url=(
+        res = self.__request(
+            "patch",
+            (
                 self.api_url
                 + params.app
                 + "/"
@@ -201,7 +268,6 @@ class Mosqlient:
                 + "/"
             ),
             data=json.dumps(params.params()),
-            timeout=self.timeout,
             headers=headers,
         )
         if res.status_code == 422:
@@ -219,10 +285,10 @@ class Mosqlient:
 
     def delete(self, params: Params) -> requests.models.Response:
         self.__validate_request(params)
-        res = requests.delete(
-            url=self.api_url + params.app + "/" + params.endpoint.strip("/"),
+        res = self.__request(
+            "delete",
+            self.api_url + params.app + "/" + params.endpoint.strip("/"),
             headers={"X-UID-Key": self.X_UID_KEY},
-            timeout=self.timeout,
         )
         try:
             res.raise_for_status()
@@ -258,8 +324,11 @@ class Mosqlient:
         session: ClientSession,
         url: str,
         params: dict,
-        retries: int = 3,
-    ) -> dict:
+        retries: Optional[int] = None,
+    ) -> Any:
+        if retries is None:
+            retries = self._max_retries
+
         headers = {"X-UID-Key": self.X_UID_KEY}
         try:
             if retries < 0:
@@ -273,6 +342,17 @@ class Mosqlient:
 
                 error_text = await res.text()
                 error_message = error_text
+
+                if res.status == 429 and retries > 0:
+                    attempt = self._max_retries - retries
+                    wait_time = self.__retry_after(res, attempt)
+                    logger.warning(
+                        f"Rate limit reached (429). Waiting {wait_time:.1f}s "
+                        "before retrying..."
+                    )
+                    self.__mark_rate_limited()
+                    await asyncio.sleep(wait_time)
+                    return await self.__aget(session, url, params, retries - 1)
 
                 try:
                     error_json = json.loads(error_text)
@@ -299,7 +379,6 @@ class Mosqlient:
 
     async def __get_all(self, url: str, params: dict) -> List[dict]:
         self._request_lock = asyncio.Lock()
-        self._last_request_time = time.monotonic()
 
         async with ClientSession(
             timeout=ClientTimeout(total=self.timeout)
@@ -399,6 +478,54 @@ class Mosqlient:
             uuid.UUID(self.uid_key, version=4)
         except ValueError:
             raise ValueError(f"uid_key is not a valid key. See {docs_url}")
+
+
+_DEFAULT_API_URL = "https://api.mosqlimate.org/api/"
+_CLIENTS: dict[tuple, Mosqlient] = {}
+
+
+def get_client(
+    api_key: Optional[str] = None,
+    timeout: int = 300,
+    max_items_per_page: int = 300,
+    _api_url: Optional[str] = None,
+) -> Mosqlient:
+    """
+    Return a cached client for the given credentials.
+
+    Reusing the same client keeps the rate-limit token bucket and the
+    OpenAPI metadata across calls, so sequential requests are paced
+    instead of each call starting with a full budget.
+
+    Demo clients (no API key) are not cached, since each one owns a
+    temporary user.
+    """
+    url = _api_url or os.getenv("MOSQLIENT_API_URL") or _DEFAULT_API_URL
+
+    if api_key is None:
+        return Mosqlient(
+            timeout=timeout,
+            max_items_per_page=max_items_per_page,
+            _api_url=url,
+        )
+
+    key = (api_key, timeout, max_items_per_page, url)
+
+    client = _CLIENTS.get(key)
+    if client is None:
+        client = Mosqlient(
+            x_uid_key=api_key,
+            timeout=timeout,
+            max_items_per_page=max_items_per_page,
+            _api_url=url,
+        )
+        _CLIENTS[key] = client
+
+    return client
+
+
+def _clear_client_cache():
+    _CLIENTS.clear()
 
 
 def validate_client(c: Mosqlient) -> Mosqlient:

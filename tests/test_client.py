@@ -3,7 +3,12 @@
 import pytest
 import uuid
 from unittest.mock import MagicMock, patch
-from mosqlient.client import Mosqlient, validate_client, Client
+from mosqlient.client import (
+    Mosqlient,
+    validate_client,
+    Client,
+    get_client,
+)
 
 
 class TestMosqlientInit:
@@ -287,3 +292,61 @@ class TestValidateClient:
 class TestClientType:
     def test_client_type_exists(self):
         assert Client is not None
+
+
+class TestGetClient:
+    def test_caches_client_by_api_key(
+        self, mock_openapi_response, valid_api_key
+    ):
+        with patch("mosqlient.client.requests.get") as mock_get:
+            mock_get.return_value.json.return_value = mock_openapi_response
+
+            first = get_client(api_key=valid_api_key)
+            second = get_client(api_key=valid_api_key)
+
+            assert first is second
+            assert mock_get.call_count == 1
+
+    def test_different_api_keys_are_not_shared(
+        self, mock_openapi_response, valid_api_key
+    ):
+        other_key = f"otheruser:{valid_api_key.split(':')[1]}"
+
+        with patch("mosqlient.client.requests.get") as mock_get:
+            mock_get.return_value.json.return_value = mock_openapi_response
+
+            first = get_client(api_key=valid_api_key)
+            second = get_client(api_key=other_key)
+
+            assert first is not second
+
+
+class TestRateLimitRetry:
+    def test_get_retries_on_429(
+        self,
+        mock_openapi_response,
+        valid_api_key,
+        mock_response_200,
+    ):
+        rate_limited = MagicMock()
+        rate_limited.status_code = 429
+        rate_limited.headers = {}
+        rate_limited.text = '{"detail": "Too many requests."}'
+        mock_response_200.json.return_value = {"items": [{"id": 1}]}
+
+        with patch("mosqlient.client.requests.get") as mock_get:
+            mock_get.side_effect = [
+                MagicMock(json=lambda: mock_openapi_response),
+                rate_limited,
+                mock_response_200,
+            ]
+
+            from mosqlient.registry.schema import ModelGETParams
+
+            client = Mosqlient(x_uid_key=valid_api_key)
+            with patch("mosqlient.client.time.sleep") as mock_sleep:
+                result = client.get(ModelGETParams(page=1))
+
+            assert result == [{"id": 1}]
+            assert mock_get.call_count == 3
+            mock_sleep.assert_called_once()
