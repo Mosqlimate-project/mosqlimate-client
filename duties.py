@@ -380,7 +380,7 @@ def test(ctx, match: str = ""):
             "-c",
             "config/pytest.ini",
             "-n",
-            "auto",
+            "0" if WINDOWS else "auto",
             "-v",
             "--cov=mosqlient",
             "--cov-config=config/coverage.ini",
