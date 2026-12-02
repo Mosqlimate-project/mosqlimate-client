@@ -266,6 +266,15 @@ def sample_arima_df():
 
 
 @pytest.fixture(autouse=True)
+def clear_mosqlient_client_cache():
+    from mosqlient.client import _clear_client_cache
+
+    _clear_client_cache()
+    yield
+    _clear_client_cache()
+
+
+@pytest.fixture(autouse=True)
 def mock_mosqlient_init_requests():
     with (
         patch(

@@ -6,7 +6,7 @@ import nest_asyncio
 import pandas as pd
 
 from mosqlient import types
-from mosqlient.client import Mosqlient, Client
+from mosqlient.client import get_client, Client
 from mosqlient.validations import validate_adm_1
 from mosqlient.registry import schema
 
@@ -50,7 +50,7 @@ class Model(types.Model):
 
     @classmethod
     def get(cls, api_key: str, **kwargs):
-        client = Mosqlient(x_uid_key=api_key)
+        client = get_client(api_key=api_key)
         params = schema.ModelGETParams(**kwargs)
         return list(cls(**item) for item in client.get(params))
 
@@ -278,13 +278,13 @@ class Prediction(types.Model):
 
     @classmethod
     def get(cls, api_key: str, **kwargs):
-        client = Mosqlient(x_uid_key=api_key)
+        client = get_client(api_key=api_key)
         params = schema.PredictionGETParams(**kwargs)
         return list(cls(**item, client=client) for item in client.get(params))
 
     @classmethod
     def post(cls, api_key: str, **kwargs):
-        client = Mosqlient(x_uid_key=api_key)
+        client = get_client(api_key=api_key)
         params = schema.PredictionPOSTParams(**kwargs)
         res = client.post(params)
         data = json.loads(res.text)
@@ -303,7 +303,7 @@ class Prediction(types.Model):
 
     @classmethod
     def delete_by_id(cls, api_key: str, id: int):
-        client = Mosqlient(x_uid_key=api_key)
+        client = get_client(api_key=api_key)
         params = schema.PredictionDELETEParams(id=id)
         return client.delete(params)
 

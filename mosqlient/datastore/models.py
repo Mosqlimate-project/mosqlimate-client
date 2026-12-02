@@ -2,7 +2,8 @@ from datetime import date
 from typing import Optional
 
 from mosqlient.datastore import schema
-from mosqlient import types, Mosqlient
+from mosqlient import types
+from mosqlient.client import get_client
 
 
 class Vegetation(types.Model):
@@ -22,7 +23,7 @@ class Vegetation(types.Model):
         adm_1: Optional[types.ADM1] = None,
     ):
         uf = uf if uf is not None else adm_1
-        client = Mosqlient(x_uid_key=api_key)
+        client = get_client(api_key=api_key)
         params = schema.VegetationGETParams(
             start=start,
             end=end,
@@ -51,7 +52,7 @@ class Infodengue(types.Model):
         adm_1: Optional[types.ADM1] = None,
     ):
         uf = uf if uf is not None else adm_1
-        client = Mosqlient(x_uid_key=api_key)
+        client = get_client(api_key=api_key)
         params = schema.InfodengueGETParams(
             start=start,
             end=end,
@@ -78,7 +79,7 @@ class Climate(types.Model):
         adm_1: Optional[types.ADM1] = None,
     ):
         uf = uf if uf is not None else adm_1
-        client = Mosqlient(x_uid_key=api_key)
+        client = get_client(api_key=api_key)
         params = schema.ClimateGETParams(
             start=start, end=end, uf=uf, geocode=geocode, page=page
         )
@@ -101,7 +102,7 @@ class ClimateWeekly(types.Model):
         adm_1: Optional[types.ADM1] = None,
     ):
         uf = uf if uf is not None else adm_1
-        client = Mosqlient(x_uid_key=api_key)
+        client = get_client(api_key=api_key)
         params = schema.ClimateWeeklyGETParams(
             start=start,
             end=end,
@@ -128,7 +129,7 @@ class Episcanner(types.Model):
         uf = uf if uf is not None else adm_1
         if uf is None:
             uf = "RJ"
-        client = Mosqlient(x_uid_key=api_key)
+        client = get_client(api_key=api_key)
         params = schema.EpiscannerGETParams(disease=disease, uf=uf, year=year)
         return client.get(params=params)
 
@@ -151,7 +152,7 @@ class Mosquito(types.Model):
         state = state if state is not None else uf
         if state is None:
             state = adm_1
-        client = Mosqlient(x_uid_key=api_key)
+        client = get_client(api_key=api_key)
         params = schema.MosquitoGETParams(
             date_start=date_start,
             date_end=date_end,
