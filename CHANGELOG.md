@@ -1,3 +1,16 @@
+# [2.8.0](https://github.com/Mosqlimate-project/mosqlimate-client/compare/2.7.0...2.8.0) (2026-12-02)
+
+
+### Bug Fixes
+
+* **client:** reuse client and honor rate limits across calls ([#115](https://github.com/Mosqlimate-project/mosqlimate-client/issues/115)) ([f36a615](https://github.com/Mosqlimate-project/mosqlimate-client/commit/f36a61521c3d7d562e0ac8c9b2084d81cae968cc))
+* run pre--commit ([22dd09d](https://github.com/Mosqlimate-project/mosqlimate-client/commit/22dd09d195698771654b860172225da7d23d60e9))
+
+
+### Features
+
+* **timesfm:** add timesfm model ([af00df8](https://github.com/Mosqlimate-project/mosqlimate-client/commit/af00df8a06661b27ca01f017de2b2849ee4d9e24))
+
 # [2.7.0](https://github.com/Mosqlimate-project/mosqlimate-client/compare/2.6.0...2.7.0) (2026-10-26)
 
 
